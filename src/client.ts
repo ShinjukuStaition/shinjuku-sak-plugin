@@ -213,6 +213,12 @@ export class ShinjukuClient {
     return this.tools;
   }
 
+  /** The step for a wallet that is not set up: the setup line of the wallet version this plugin runs. */
+  setupNext(): string {
+    const version = this.options.version ?? DEFAULT_WALLET_VERSION;
+    return `run \`${typedCommand("npx")} -y --no-audit --no-fund ${WALLET_PACKAGE}@${version} setup\` in a terminal, then call again`;
+  }
+
   /**
    * Calls one wallet tool and returns its parsed JSON answer. `name` may list several names of one tool, newest first
    * (TOOL_NAMES): the first one this wallet lists is called.
@@ -233,14 +239,15 @@ export class ShinjukuClient {
           ? `the wallet is not set up yet, so it does not offer ${names.join(" or ")}; nothing was paid or moved`
           : `this wallet version (${WALLET_PACKAGE}@${version}) does not offer ${names.join(" or ")}; nothing was paid or moved`,
         next: notSetUp
-          ? `run \`${typedCommand("npx")} -y --no-audit --no-fund ${WALLET_PACKAGE}@${version} setup\` in a terminal, then call again`
+          ? this.setupNext()
           : version === DEFAULT_WALLET_VERSION
             ? `install the newest version of this plugin (${typedCommand("npm")} install solana-agent-kit-plugin-shinjuku@latest), then call again`
             : `leave \`version\` unset so the plugin runs the wallet version it was checked with (${WALLET_PACKAGE}@${DEFAULT_WALLET_VERSION}), then call again`,
       };
     }
     const clean: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(args)) if (value !== undefined) clean[key] = value;
+    // null is how a strict tool caller (the OpenAI adapter of solana-agent-kit) leaves out an optional field.
+    for (const [key, value] of Object.entries(args)) if (value !== undefined && value !== null) clean[key] = value;
     const result = await client.callTool({ name: tool, arguments: clean }, undefined, {
       timeout: this.options.callTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS,
       resetTimeoutOnProgress: true,

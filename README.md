@@ -102,7 +102,7 @@ The workflow `daily-check.yml` has no schedule: a maintainer starts it by hand. 
 
 | Action | Method | Wallet tool | Input | Costs money |
 | --- | --- | --- | --- | --- |
-| `SHINJUKU_STATUS` | `shinjukuStatus` | `wallet_status` before setup; after setup the list of wallet tools (`shinjuku_status_unknown` when the wallet lists neither `wallet_status` nor `wallet_balance`) | none | no |
+| `SHINJUKU_STATUS` | `shinjukuStatus` | `wallet_status` before setup (its `next` is the setup line of the wallet version the plugin runs); after setup the list of wallet tools (`shinjuku_status_unknown` when the wallet lists neither `wallet_status` nor `wallet_balance`) | none | no |
 | `SHINJUKU_BALANCE` | `shinjukuBalance` | `wallet_balance` | none | no |
 | `SHINJUKU_RECEIPTS` | `shinjukuReceipts` | `wallet_receipts` | `limit` (1-200) | no |
 | `SHINJUKU_X402_PREVIEW` | `shinjukuPreview` | `check_price` (`x402_preview` on 0.3.131) | `url`, `method`, `headers`, `body` | no |
@@ -111,6 +111,8 @@ The workflow `daily-check.yml` has no schedule: a maintainer starts it by hand. 
 | `SHINJUKU_UNSHIELD` | `shinjukuUnshield` | `wallet_unshield` | `amount_atomic`, `to`, `request_id` | moves USDC |
 
 Methods take the agent first, then the input, as in other Solana Agent Kit plugins. Every action has a zod schema.
+
+`headers` is a list of `{ "name": ..., "value": ... }` objects. An object of name: value, the form before 0.1.12, is still taken. Every optional field also takes `null`, which means the same as leaving it out: the Solana Agent Kit OpenAI tools (`createOpenAITools`) ask for every field. `method` is `GET` or `POST`. The schemas use only the zod forms that the OpenAI, LangChain and Vercel AI tools of solana-agent-kit 2.x convert.
 
 When you give no `request_id`, the plugin makes one (it matches `^[A-Za-z0-9_-]{1,44}$`). The answer then carries it as `request_id`. Keep it. Shield and unshield take minutes. Call again with the same `request_id` to read the stage.
 

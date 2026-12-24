@@ -22,37 +22,54 @@ export {
 } from "./client.js";
 export type { ShinjukuPluginOptions, ShinjukuResult } from "./client.js";
 
-const atomicString = z
-  .union([z.string().regex(/^[1-9][0-9]*$/), z.number().int().positive()])
-  .transform((value) => String(value));
+// The schemas use only the zod forms that all three solana-agent-kit adapters convert (OpenAI, LangChain, Vercel AI):
+// the OpenAI adapter takes string, number, boolean, enum, literal, array, object, optional, nullable and effects, and
+// stops on a union or a record. Its tools are strict (every field required), so each optional field is also nullable,
+// and the client leaves out a null field. The method stays a plain enum: that adapter puts null into an enum's values
+// but keeps its type a string, so the caller sends GET or POST.
+/** An atomic USDC amount: digits, or a positive safe integer (sent on as digits). */
+const atomicString = z.preprocess(
+  (value) => (typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? String(value) : value),
+  z.string().regex(/^[1-9][0-9]*$/),
+);
 const shortRequestId = z.string().regex(/^[A-Za-z0-9_-]{1,44}$/);
 const payRequestId = z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/);
+/** Extra request headers: a list of {name, value}; an object of name: value (the form before 0.1.12) is still taken. */
+const headerList = z
+  .preprocess(
+    (value) =>
+      value !== null && typeof value === "object" && !Array.isArray(value)
+        ? Object.entries(value).map(([name, text]) => ({ name, value: text }))
+        : value,
+    z.array(z.object({ name: z.string().min(1), value: z.string() })),
+  )
+  .transform((list) => Object.fromEntries(list.map((header) => [header.name, header.value])));
 const httpRequest = {
   url: z.string().url().describe("The absolute https URL of the paid resource."),
-  method: z.enum(["GET", "POST"]).optional().describe("HTTP method; default GET."),
-  headers: z.record(z.string()).optional().describe("Extra request headers (no payment headers)."),
-  body: z.string().optional().describe("Request body text (POST only)."),
+  method: z.enum(["GET", "POST"]).optional().describe("HTTP method: GET (the default) or POST."),
+  headers: headerList.optional().nullable().describe("Extra request headers as a list of {name, value} (no payment headers)."),
+  body: z.string().optional().nullable().describe("Request body text (POST only)."),
 };
 
 export const balanceSchema = z.object({});
 export const statusSchema = z.object({});
 export const receiptsSchema = z.object({
-  limit: z.number().int().min(1).max(200).optional().describe("How many receipts; default 20."),
+  limit: z.number().int().min(1).max(200).optional().nullable().describe("How many receipts; default 20."),
 });
 export const previewSchema = z.object(httpRequest);
 export const paySchema = z.object({
   ...httpRequest,
-  request_id: payRequestId.optional().describe("Stable name for this payment. Same id never pays twice."),
-  max_payment_atomic: atomicString.optional().describe("Most this call may pay (price plus fee), atomic units."),
+  request_id: payRequestId.optional().nullable().describe("Stable name for this payment. Same id never pays twice."),
+  max_payment_atomic: atomicString.optional().nullable().describe("Most this call may pay (price plus fee), atomic units."),
 });
 export const shieldSchema = z.object({
   amount_atomic: atomicString.describe("USDC to shield, atomic units (1000000 = 1 USDC)."),
-  request_id: shortRequestId.optional().describe("Stable name for this deposit. Pass it again to read the stage."),
+  request_id: shortRequestId.optional().nullable().describe("Stable name for this deposit. Pass it again to read the stage."),
 });
 export const unshieldSchema = z.object({
   amount_atomic: atomicString.describe("USDC to send, atomic units (1000000 = 1 USDC)."),
   to: z.string().min(32).max(44).describe("Receiving public Solana address (base58)."),
-  request_id: shortRequestId.optional().describe("Stable name for this send. Pass it again to read the stage."),
+  request_id: shortRequestId.optional().nullable().describe("Stable name for this send. Pass it again to read the stage."),
 });
 
 export type PayInput = z.input<typeof paySchema>;
@@ -103,7 +120,12 @@ export function ShinjukuPlugin(options: ShinjukuPluginOptions = {}) {
   const status = async (): Promise<ShinjukuResult> => {
     const tools = await wallet.toolNames();
     // wallet_status exists only while the wallet is not set up; a set-up server offers the wallet tools instead.
-    if (tools.includes("wallet_status")) return wallet.call("wallet_status");
+    if (tools.includes("wallet_status")) {
+      // The wallet's own next step names its setup tool for an agent app; this plugin has no setup action, so the
+      // answer names the setup line the user runs in a terminal.
+      const answer = await wallet.call("wallet_status");
+      return answer.setUp === false ? { ...answer, next: wallet.setupNext() } : answer;
+    }
     // Set up = the wallet offers its balance tool. A list with neither tool is not read as set up.
     if (tools.includes("wallet_balance")) return { ok: true, setUp: true, tools };
     return {
